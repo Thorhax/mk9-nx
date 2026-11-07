@@ -69,6 +69,10 @@ REXCVAR_DEFINE_STRING(banjo_renut_diag_blend_skip_exclude, "", "Banjo/Renut",
 
 // mk9-nx (2026-10-24, mk9_diag_flip_cull_ps): set by DrawStateLocked for the draw MakeKey keys.
 bool g_diag_flip_cull = false;
+// mk9-nx (2026-11-07): see DrawStateLocked.
+REXCVAR_DEFINE_DOUBLE(mk9_depth_only_nudge, 0.000004, "MK9/Renderer",
+                      "How much farther (host depth) a depth-only draw with no pixel shader writes its depth, so the "
+                      "layers tested against it are not cut into strips by rounding. 0 = off");
 // mk9-nx (2026-10-24): see DrawStateLocked.
 REXCVAR_DEFINE_STRING(mk9_diag_skip_ps, "", "MK9/Renderer",
                       "Diagnostic: pixel shader hashes (hex, comma separated) whose draws are dropped");
@@ -4953,7 +4957,21 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
   if (!pipeline || !BindTargets(targets))
     return false;
   plume::RenderCommandList *cmd = s.command_list;
-  SetViewport(cmd, viewport.viewport, viewport.scissor, targets.color_count);
+  // mk9-nx (2026-11-07, The Graveyard's black bars): a depth-only draw (no pixel shader, depth write on, test
+  // GREATER-EQUAL) lays down depth for a mesh the next draws test against with another vertex shader. The two compute
+  // the same position with slightly different rounding, so strips of the later layers failed the test where they
+  // should tie, and the camera's movement moved the strips. It is drawn this little farther (in the host's depth, which
+  // the viewport maps from 1 at the near plane to 0 at the far one), as a tie is meant to pass.
+  plume::RenderViewport host_viewport = viewport.viewport;
+  {
+    static const float depth_only_nudge = float(REXCVAR_GET(mk9_depth_only_nudge));
+    const u32 dc = key.depth_control;
+    if (depth_only_nudge != 0.0f && !ps && key.color_mask == 0 && (dc & 2) && (dc & 4) && ((dc >> 4) & 7) == 6) {
+      host_viewport.minDepth -= depth_only_nudge;
+      host_viewport.maxDepth -= depth_only_nudge;
+    }
+  }
+  SetViewport(cmd, host_viewport, viewport.scissor, targets.color_count);
 
   if (!g_bound.layout) {
     cmd->setGraphicsPipelineLayout(s.draw_layout.get());

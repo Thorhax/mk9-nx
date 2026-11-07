@@ -689,6 +689,12 @@ arena 42.3 fps against 1.0.1's 42.3 (two runs each).
 - **The achievements list** (L+R+Left) closed only with L+R+Left again, and while it had the menus' focus the game
   got no buttons: players did not know how to leave it. Now + or the menus' back button closes it too, on release
   (the game, which gets the controller back, sees no new press); the list says "Press + to close".
+- **The menu combination** (2026-11-07, kratos): L + R + D-pad opened the SDK menus, and L and R are the game's
+  bumpers, so testers opened the achievements list in fights. Now ZR is held, then +, then: Up the debug overlay,
+  Right settings, Down the log console, Left achievements, ZL the controller applet (left stick click: the GPU A/B
+  lap; the right stick moves the debug overlay). While + is held after ZR the game sees neither + nor those buttons;
+  a + that opened nothing reaches the game when released, so pausing while blocking still works. Console: all five
+  open, the list stays open until + is pressed again, + and ZR + + pause, L + R + Left opens nothing.
 
 ## 1.0.4: the shaders compiled by the installer; the old mk9.nro (2026-11-05)
 

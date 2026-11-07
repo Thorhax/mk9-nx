@@ -26,10 +26,10 @@
  *    UI rate, not the game's.
  *  - ReXApp does not pass the gamepad to the game while a menu has navigation focus or a finger is
  *    on a window (GameReceivesGamepad).
- *  - The L+R+D-pad and L+R+ZL shortcuts (switch_input_driver.cpp) do not reach the menu: those
+ *  - The ZR + plus + D-pad / ZL / stick click shortcuts (switch_input_driver.cpp) do not reach the menu: those
  *    buttons do not count until they are released.
- *  - L+R and the right stick move the debug overlay (F3) if it is open (debug_overlay.cpp);
- *    meanwhile the game does not see L, R or that stick.
+ *  - ZR + plus and the right stick move the debug overlay (F3) if it is open (debug_overlay.cpp);
+ *    meanwhile the game does not see +, the D-pad, ZL or that stick.
  *
  * Buttons, as in the game's menus (input_xbox_layout, in switch_input_driver.cpp):
  *   A               accept: check, open, choose
@@ -84,7 +84,7 @@ struct UiEntry {
 // What must be remembered from one frame to the next.
 struct StateUiEntry {
   bool touched = false;
-  // Buttons of an L+R+... shortcut that are still held.
+  // Buttons of a menu shortcut (ZR + plus + ...) that are still held.
   uint64_t of_shortcut = 0;
 };
 
@@ -143,13 +143,14 @@ inline void ApplyEntry(ImGuiIO& io, const UiEntry& e, StateUiEntry& state) {
   io.ConfigNavSwapGamepadButtons = !e.per_position;
 
   const uint64_t read = e.connected_gamepad ? e.buttons : 0;
-  // With L and R held, the D-pad and ZL are input driver shortcuts: they open and close menus or
-  // start the A/B tests. The driver only sees them when the game polls the gamepad, and the menu
-  // changes later, on the UI thread; meanwhile the held D-pad would repeat here and move the focus.
-  // They stay excluded even if L or R is released before them.
-  constexpr uint64_t kModifier = kButtonL | kButtonR;
-  constexpr uint64_t kOfShortcut =
-      kButtonTop | kButtonBottom | kButtonLeft | kButtonRight | kButtonZL;
+  // With ZR and + held (mk9-nx, 2026-11-07; it was L and R), the D-pad, ZL and the stick clicks are input
+  // driver shortcuts: they open and close menus or start the A/B tests. The driver only sees them when the game
+  // polls the gamepad, and the menu changes later, on the UI thread; meanwhile the held D-pad would repeat here and
+  // move the focus. + is kept too, or the achievements list, which closes when + is released, would close as soon
+  // as it opened. They stay excluded even if ZR is released before them.
+  constexpr uint64_t kModifier = kButtonZR | kButtonPlus;
+  constexpr uint64_t kOfShortcut = kButtonTop | kButtonBottom | kButtonLeft | kButtonRight | kButtonZL |
+                                   kButtonPlus | kButtonStickL | kButtonStickR;
   if ((read & kModifier) == kModifier) {
     state.of_shortcut |= read & kOfShortcut;
   }

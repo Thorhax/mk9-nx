@@ -9,6 +9,7 @@
 #include <rex/input/switch/switch_input_driver.h>
 
 #include <algorithm>
+#include <atomic>
 #include <array>
 #include <bit>
 #include <cctype>
@@ -91,6 +92,17 @@ namespace rex::ui {
 // rex/ui/overlay/debug_overlay.h (not included here because it pulls in ImGui).
 bool DebugOverlayOpen();
 }  // namespace rex::ui
+
+namespace rex::input {
+namespace {
+// mk9-nx (2026-11-07): the buttons the menu combination keeps from the game while it is held (see UpdateMenuChord).
+constexpr uint64_t kMenuChordButtons = HidNpadButton_Plus | HidNpadButton_Up | HidNpadButton_Down |
+                                       HidNpadButton_Left | HidNpadButton_Right | HidNpadButton_ZL |
+                                       HidNpadButton_StickL | HidNpadButton_StickR;
+// Whether a controller holds the combination: the debug overlay moves with the right stick meanwhile.
+std::atomic<bool> g_menu_chord_held{false};
+}  // namespace
+}  // namespace rex::input
 
 namespace rex::input::nx {
 
@@ -378,6 +390,16 @@ struct SwitchInputDriver::Slot {
    * See DispatchMenuShortcuts.
    */
   uint64_t menu_shortcuts = 0;
+  /*
+   * mk9-nx (2026-11-07): the menu combination is ZR held, then + (UpdateMenuChord). While + is still down after
+   * that, menu_chord is set and the game sees neither + nor the shortcut buttons. menu_chord_used: a shortcut fired
+   * during it; if none did, + reaches the game when it is released (start_tap_until), so pausing while blocking
+   * still works.
+   */
+  bool menu_chord = false;
+  bool menu_chord_used = false;
+  uint64_t previous_held = 0;
+  uint64_t start_tap_until = 0;
 
   // Keystroke synthesis, per pad rather than per guest user.
   uint64_t key_buttons = 0;
@@ -621,7 +643,13 @@ void SwitchInputDriver::Poll(size_t index) {
   if (index == 0 || (index == 1 && !slots_[0]->connected)) {
     RouteRecording(held, left, right);
   }
+  UpdateMenuChord(slot, held);
   DispatchMenuShortcuts(slot, held);
+  if (slot.menu_chord) {
+    // The combination's buttons stay with the menus. The right stick moves the debug overlay meanwhile.
+    held &= ~kMenuChordButtons;
+    right = HidAnalogStickState{};
+  }
   X_INPUT_GAMEPAD gamepad{};
   const ButtonTable& table = g_tables[slot.ordinal == 1 ? 1 : 0][REXCVAR_GET(input_xbox_layout) ? 1 : 0];
   uint16_t buttons = 0;
@@ -629,6 +657,12 @@ void SwitchInputDriver::Poll(size_t index) {
     if (held & table.buttons[i]) {
       buttons |= uint16_t(1u << i);
     }
+  }
+  // A + of the combination that opened nothing: the game gets it now, for a moment (see UpdateMenuChord).
+  if (slot.start_tap_until && armGetSystemTick() < slot.start_tap_until) {
+    buttons |= X_INPUT_GAMEPAD_START;
+  } else {
+    slot.start_tap_until = 0;
   }
   gamepad.buttons = buttons;
   // ZL and ZR are digital.
@@ -639,19 +673,6 @@ void SwitchInputDriver::Poll(size_t index) {
   gamepad.thumb_ly = ClampStickAxis(left.y);
   gamepad.thumb_rx = ClampStickAxis(right.x);
   gamepad.thumb_ry = ClampStickAxis(right.y);
-  /*
-   * With the debug overlay open, L+R and the right stick move it (debug_overlay.cpp,
-   * on the UI thread). While L and R are held, the game sees neither those two
-   * buttons nor the right stick.
-   */
-  constexpr uint64_t kMoveOverlay = HidNpadButton_L | HidNpadButton_R;
-  if ((held & kMoveOverlay) == kMoveOverlay && rex::ui::DebugOverlayOpen()) {
-    // The XInput state fields are stored big-endian: they are rewritten whole.
-    gamepad.buttons = static_cast<uint16_t>(
-        buttons & ~(X_INPUT_GAMEPAD_LEFT_SHOULDER | X_INPUT_GAMEPAD_RIGHT_SHOULDER));
-    gamepad.thumb_rx = static_cast<int16_t>(0);
-    gamepad.thumb_ry = static_cast<int16_t>(0);
-  }
 
   // input_first_press_is_player1: this press goes to player 1 from the next poll on (the controller moved there).
   if (!player1_chosen_ && !quiet && (buttons & (X_INPUT_GAMEPAD_START | X_INPUT_GAMEPAD_A)) && TakePlayer1(index)) {
@@ -695,6 +716,8 @@ bool SwitchInputDriver::TakePlayer1(size_t index) {
   return true;
 }
 
+extern "C" bool RexSwitchMenuChordHeld(void) { return rex::input::g_menu_chord_held.load(std::memory_order_relaxed); }
+
 /* From the profiler (switch_perf.cpp): turns the GPU A/B test lap on and off. */
 extern "C" void RexSwitchPerfToggleAb(void);
 /*
@@ -702,26 +725,46 @@ extern "C" void RexSwitchPerfToggleAb(void);
  *
  * On the PC they are function keys (see RegisterBind in rex_app.cpp): F3 debug,
  * F4 settings, F7 achievements and the tilde key for the log console. The Switch
- * has no keyboard, so they go to combinations with L+R, which no game uses
- * together with the D-pad:
+ * has no keyboard, so they go to combinations.
  *
- *   L + R + Up    -> debug overlay (counters, statistics)
- *   L + R + Right -> settings
- *   L + R + Down  -> log console
- *   L + R + Left  -> achievements
- *   L + R + ZL    -> GPU A/B test lap (for measuring, not for playing)
- *   L + R + right stick -> moves the debug overlay if it is open
- *                          (its position is saved; see Poll and debug_overlay.cpp)
+ * mk9-nx (2026-11-07): they were L + R + a button, but L and R are the game's
+ * bumpers (tag and throw in MK9), so players opened the achievements list in
+ * fights. Now ZR is held first, then + (UpdateMenuChord), then:
+ *
+ *   ZR + plus + Up    -> debug overlay (counters, statistics)
+ *   ZR + plus + Right -> settings
+ *   ZR + plus + Down  -> log console
+ *   ZR + plus + Left  -> achievements
+ *   ZR + plus + ZL    -> the system's controller applet (players, split Joy-Cons)
+ *   ZR + plus + left stick click -> GPU A/B test lap (for measuring, not for playing)
+ *   ZR + plus + right stick -> moves the debug overlay if it is open
+ *                              (its position is saved; see debug_overlay.cpp)
  *
  * It fires once per press, not while held: each shortcut stores its bit in
  * slot.menu_shortcuts with the state from the previous poll.
  */
+void SwitchInputDriver::UpdateMenuChord(Slot& slot, uint64_t held) {
+  const uint64_t down = held & ~slot.previous_held;
+  slot.previous_held = held;
+  if (!slot.menu_chord && (down & HidNpadButton_Plus) && (held & HidNpadButton_ZR)) {
+    slot.menu_chord = true;
+    slot.menu_chord_used = false;
+    g_menu_chord_held.store(true, std::memory_order_relaxed);
+  } else if (slot.menu_chord && !(held & HidNpadButton_Plus)) {
+    slot.menu_chord = false;
+    g_menu_chord_held.store(false, std::memory_order_relaxed);
+    if (!slot.menu_chord_used) {
+      // About six frames: the game polls once a frame and must see the press.
+      slot.start_tap_until = armGetSystemTick() + armNsToTicks(100'000'000);
+    }
+  }
+}
+
 void SwitchInputDriver::DispatchMenuShortcuts(Slot& slot, uint64_t held) {
   struct Shortcut {
     uint64_t button;
     rex::ui::VirtualKey keystroke;
   };
-  constexpr uint64_t kModifier = HidNpadButton_L | HidNpadButton_R;
   static const Shortcut kShortcuts[] = {
       {HidNpadButton_Up, rex::ui::VirtualKey::kF3},
       {HidNpadButton_Right, rex::ui::VirtualKey::kF4},
@@ -729,7 +772,7 @@ void SwitchInputDriver::DispatchMenuShortcuts(Slot& slot, uint64_t held) {
       {HidNpadButton_Left, rex::ui::VirtualKey::kF7},
   };
 
-  const bool modifier = (held & kModifier) == kModifier;
+  const bool modifier = slot.menu_chord;
   for (size_t i = 0; i < std::size(kShortcuts); ++i) {
     const uint64_t bit = uint64_t(1) << i;
     const bool now = modifier && (held & kShortcuts[i].button) != 0;
@@ -750,20 +793,22 @@ void SwitchInputDriver::DispatchMenuShortcuts(Slot& slot, uint64_t held) {
       if (!window || !window->app_context().CallInUIThread(press)) {
         press();
       }
+      slot.menu_chord_used = true;
       REXLOG_INFO("menu shortcut: {}", rex::ui::VirtualKeyToString(vk));
     }
     slot.menu_shortcuts = now ? (slot.menu_shortcuts | bit) : (slot.menu_shortcuts & ~bit);
   }
 
   /*
-   * L+R+ZL starts the A/B test lap (switch_perf.cpp). It sends no key to the
+   * ZR + plus + left stick click starts the A/B test lap (switch_perf.cpp). It sends no key to the
    * game: it talks directly to the profiler. It is kept apart from the loop
    * above because that one translates buttons into keys and this is not a key.
    */
   const uint64_t kBitAb = uint64_t(1) << 8;
-  const bool ab_now = modifier && (held & HidNpadButton_ZL) != 0;
+  const bool ab_now = modifier && (held & HidNpadButton_StickL) != 0;
   const bool ab_before = (slot.menu_shortcuts & kBitAb) != 0;
   if (ab_now && !ab_before) {
+    slot.menu_chord_used = true;
     RexSwitchPerfToggleAb();
     REXLOG_INFO("menu shortcut: GPU A/B tests");
   }
@@ -771,14 +816,15 @@ void SwitchInputDriver::DispatchMenuShortcuts(Slot& slot, uint64_t held) {
                                  : (slot.menu_shortcuts & ~kBitAb);
 
   /*
-   * L+R+ZR opens the system's controller applet: connect a second controller, change the player order, or split a
+   * ZR + plus + ZL opens the system's controller applet: connect a second controller, change the player order, or split a
    * Joy-Con pair into two sideways Joy-Cons for two players. On the UI thread, like the menus (it blocks until the
    * player closes it).
    */
   const uint64_t kBitApplet = uint64_t(1) << 9;
-  const bool applet_now = modifier && (held & HidNpadButton_ZR) != 0;
+  const bool applet_now = modifier && (held & HidNpadButton_ZL) != 0;
   const bool applet_before = (slot.menu_shortcuts & kBitApplet) != 0;
   if (applet_now && !applet_before) {
+    slot.menu_chord_used = true;
     REXLOG_INFO("menu shortcut: controllers");
     auto show = [this] { ShowControllerApplet(); };
     rex::ui::Window* const window = window_ui_.load(std::memory_order_acquire);

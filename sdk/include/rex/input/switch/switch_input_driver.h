@@ -62,7 +62,8 @@ class SwitchInputDriver final : public InputDriver {
   // All of these require mutex_.
   Slot* FindSlot(DeviceId id);
   void Poll(size_t index);
-  /* SDK menus on the gamepad: L+R+D-pad. See the .cpp. */
+  /* SDK menus on the gamepad: ZR, then +, then the D-pad (it was L+R). See the .cpp. */
+  void UpdateMenuChord(Slot& slot, uint64_t held);
   void DispatchMenuShortcuts(Slot& slot, uint64_t held);
   /* input_first_press_is_player1: the controller in slot 'index' becomes guest player 1. See the .cpp. */
   bool TakePlayer1(size_t index);

@@ -228,7 +228,7 @@ constexpr size_t kModeCount = sizeof(kModes) / sizeof(kModes[0]);
  * the game takes a while to reach a race, and on the way it spent its time in modes with drawing
  * turned off. Once they were left on by mistake and the game did not even reach the title screen.
  *
- * Now the player starts the rotation with L+R+ZL from inside the race, which is the only place where
+ * Now the player starts the rotation with ZR + plus + left stick click (it was L+R+ZL) from inside the race, which is the only place where
  * the measurement is useful. From then on it removes one part of the GPU work per report, goes once
  * through the eight modes and returns to "normal".
  *

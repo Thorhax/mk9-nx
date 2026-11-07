@@ -24,7 +24,7 @@ struct FrameStats {
   uint64_t frame_count = 0;
 };
 
-// true while the debug overlay exists. On Switch, with it open, L+R and the right stick move it, and
+// true while the debug overlay exists. On Switch, with it open, ZR + plus and the right stick move it, and
 // the input driver does not pass L, R or that stick to the game while L and R are held.
 bool DebugOverlayOpen();
 
@@ -43,7 +43,7 @@ class DebugOverlayDialog : public ImGuiDialog {
   void OnDraw(ImGuiIO& io) override;
 
  private:
-  // Move with L+R and the right stick, and remember the position (only called on Switch).
+  // Move with ZR + plus and the right stick, and remember the position (only called on Switch).
   void PositionBeforeBegin(ImGuiIO& io);
   void PositionAfterBegin(ImGuiIO& io);
 

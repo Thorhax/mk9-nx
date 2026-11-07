@@ -39,7 +39,11 @@ DebugOverlayDialog::DebugOverlayDialog(ImGuiDrawer* imgui_drawer, FrameStatsProv
 
 DebugOverlayDialog::~DebugOverlayDialog() { g_debug_overlays.fetch_sub(1, std::memory_order_relaxed); }
 
-// On the TV there is no touch screen to drag it with. With L and R held, the right stick moves it at
+#ifdef __SWITCH__
+extern "C" bool RexSwitchMenuChordHeld(void);  // switch_input_driver.cpp
+#endif
+
+// On the TV there is no touch screen to drag it with. With the menu combination held, the right stick moves it at
 // the UI's pace, which repaints continuously while it is open. The position is restored when it opens
 // and saved one second after it stops moving, also when it was dragged with a finger.
 void DebugOverlayDialog::PositionBeforeBegin(ImGuiIO& io) {
@@ -67,7 +71,12 @@ void DebugOverlayDialog::PositionBeforeBegin(ImGuiIO& io) {
     position_apply_ = position_known_;
   }
   const auto analog = [&io](ImGuiKey key) { return io.KeysData[key - ImGuiKey_NamedKey_BEGIN].AnalogValue; };
+  // mk9-nx (2026-11-07): the menu combination (ZR, then +) held, as the input driver sees it; it was L and R.
+#ifdef __SWITCH__
+  const bool lr = RexSwitchMenuChordHeld();
+#else
   const bool lr = ImGui::IsKeyDown(ImGuiKey_GamepadL1) && ImGui::IsKeyDown(ImGuiKey_GamepadR1);
+#endif
   const float dx = analog(ImGuiKey_GamepadRStickRight) - analog(ImGuiKey_GamepadRStickLeft);
   const float dy = analog(ImGuiKey_GamepadRStickDown) - analog(ImGuiKey_GamepadRStickUp);
   moved_by_stick_ = false;
@@ -143,7 +152,7 @@ void DebugOverlayDialog::OnDraw(ImGuiIO& io) {
   ImGui::SetNextWindowBgAlpha(0.5f);
   // It only shows data: no navigation and no focus when it appears. On Switch
   // the menus are driven with the game controller, and opening this overlay
-  // (L+R+Up) must not take the controller away while driving.
+  // (ZR + plus + Up) must not take the controller away while driving.
   if (ImGui::Begin("Debug##overlay", nullptr,
                    ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoNavInputs |
                        ImGuiWindowFlags_NoFocusOnAppearing)) {

@@ -456,7 +456,7 @@ void ReXApp::SetupOverlays(rex::ui::Presenter* presenter, rex::ui::ImmediateDraw
       debug_overlay_ =
           std::make_unique<ui::DebugOverlayDialog>(imgui_drawer_.get(), frame_stats_provider_);
 #if REX_PLATFORM_SWITCH
-      // The position set with L+R and the right stick, stored next to the configuration file.
+      // The position set with ZR + plus and the right stick, stored next to the configuration file.
       debug_overlay_->SetPositionFile(config_path_.parent_path() / "overlay_debug.txt");
 #endif
     }

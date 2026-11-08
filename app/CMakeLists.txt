@@ -9,7 +9,7 @@
 #   cmake --build out/pc
 
 cmake_minimum_required(VERSION 3.25)
-project(mk9 VERSION 1.0.5 LANGUAGES CXX)
+project(mk9 VERSION 1.0.6 LANGUAGES CXX)
 # The release version, shown in the homebrew menu (the NRO's NACP); the installer's manifest names the same.
 set(MK9_VERSION "${PROJECT_VERSION}")
 
